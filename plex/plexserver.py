@@ -1,5 +1,5 @@
 from fastapi import FastAPI, Request, Header, Query, HTTPException, Form
-from fastapi.responses import Response
+from fastapi.responses import Response, RedirectResponse
 import uvicorn
 
 from dlna import get_device_by_uuid, get_device_data, DlnaDiscover, devices
@@ -176,33 +176,45 @@ async def link_page(request: Request):
                 link["user"] = await pin_login.get_user_title(link["token"], d)
                 if link["user"]:
                     settings.name_link_for_uuid(d.uuid, link["token"], link["user"])
-        # A linked renderer still gets a PIN, so it can be linked to another
-        # Plex Home profile as well.
         entry = dict(name=d.name, uuid=d.uuid, binded=bool(links),
-                     users=[link["user"] or "an earlier link" for link in links])
-        try:
-            entry["pin"], entry["pin_id"] = await pin_login.get_pin(d)
-        except Exception as e:
-            # One renderer plex.tv will not issue a PIN for should not take
-            # the whole page down with it.
-            print(f"could not get a plex.tv pin: {e!r}")
-            entry["error"] = str(e)
+                     users=[link["user"] or "an earlier link" for link in links],
+                     error=_pin_errors.pop(d.uuid, None))
+        # Only a PIN someone asked for: plex.tv rate-limits PIN creation, and a
+        # PIN for every renderer on every load soon hit the limit.
+        pin = pin_login.cached_pin(d.uuid)
+        if pin:
+            entry["pin"], entry["pin_id"] = pin
         return entry
 
     ds = await asyncio.gather(*[row(d) for d in list(devices)])
     return templates.TemplateResponse("bind.html", {'devices': ds, 'request': request})
 
 
+# Why a PIN could not be issued, shown once on the next page load.
+_pin_errors = {}
+
+
 @s.post("/")
 async def link_device(request: Request,
                       name: str = Form(default=None),
                       uuid: str = Form(...),
-                      pin_id: str = Form(default=None)):
+                      pin_id: str = Form(default=None),
+                      action: str = Form(default="check")):
     device = await get_device_by_uuid(uuid)
     if device is None:
         raise HTTPException(404, f"device not found {uuid}")
     adapter = adapter_by_device(device)
-    if pin_id:
+    if action == "pin":
+        try:
+            await pin_login.pin_for(device)
+        except Exception as e:
+            # One renderer plex.tv will not issue a PIN for should not take
+            # the whole page down with it.
+            print(f"could not get a plex.tv pin: {e!r}")
+            limited = getattr(e, "status", None) == 429
+            _pin_errors[uuid] = "plex.tv is limiting requests, try again in a few minutes" \
+                if limited else "plex.tv did not issue a PIN, try again"
+    elif pin_id:
         try:
             token = await pin_login.check_pin(pin_id, device)
         except pin_login.PinError as e:
@@ -211,13 +223,16 @@ async def link_device(request: Request,
         if token:
             user = await pin_login.get_user_title(token, device)
             settings.add_link_for_uuid(uuid, token, user)
+            pin_login.forget_pin(uuid)
             print(f"linked {device.name} to plex.tv user {user or 'unknown'}")
             await adapter.update_plex_tv_connection()
     if name and name != device.name:
         device.name = name
         settings.save_dlna_name_alias(uuid, name)
         await adapter.update_plex_tv_connection()
-    return await link_page(request)
+    # Redirect rather than render, so reloading the page cannot resubmit the
+    # form and spend another plex.tv request.
+    return RedirectResponse("/", status_code=303)
 
 
 @s.api_route("/dlna/callback/{uuid}", methods=["NOTIFY"])

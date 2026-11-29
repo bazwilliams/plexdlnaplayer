@@ -84,10 +84,7 @@ class LinksTest(unittest.TestCase):
             asyncio.run(adapter.update_plex_tv_connection())
         self.assertEqual(done, ["https://plex.tv/devices/u1?X-Plex-Token=good"])
 
-    def test_a_linked_renderer_still_offers_a_pin(self):
-        settings.add_link_for_uuid("u1", "tok", "Barry")
-        device = mock.Mock(uuid="u1")
-        device.name = "Amp"
+    def _page(self, device):
         captured = {}
 
         def render(template, context):
@@ -96,11 +93,62 @@ class LinksTest(unittest.TestCase):
 
         with mock.patch.object(ps, "devices", [device]), \
                 mock.patch.object(ps, "guess_host_ip"), \
-                mock.patch.object(ps.pin_login, "get_pin", mock.AsyncMock(return_value=("ABCD", "42"))), \
                 mock.patch.object(ps.templates, "TemplateResponse", side_effect=render):
             asyncio.run(ps.link_page(mock.Mock()))
-        row = captured["devices"][0]
-        self.assertEqual((row["pin"], row["users"]), ("ABCD", ["Barry"]))
+        return captured["devices"][0]
+
+    def _press(self, device, **form):
+        with mock.patch.object(ps, "get_device_by_uuid", mock.AsyncMock(return_value=device)), \
+                mock.patch.object(ps, "adapter_by_device",
+                                  return_value=mock.Mock(update_plex_tv_connection=mock.AsyncMock())):
+            return asyncio.run(ps.link_device(mock.Mock(), name=device.name, uuid=device.uuid, **form))
+
+    def _device(self):
+        device = mock.Mock(uuid="u1")
+        device.name = "Amp"
+        ps.pin_login.forget_pin("u1")
+        return device
+
+    def test_loading_the_page_asks_plex_tv_for_nothing(self):
+        """Observed live 2026-11-29: a PIN for every renderer on every load
+        hit plex.tv's rate limit within a few reloads."""
+        settings.add_link_for_uuid("u1", "tok", "Barry")
+        device = self._device()
+        get_pin = mock.AsyncMock(return_value=("ABCD", "42"))
+        with mock.patch.object(ps.pin_login, "get_pin", get_pin):
+            row = self._page(device)
+        get_pin.assert_not_called()
+        self.assertEqual((row.get("pin"), row["users"]), (None, ["Barry"]))
+
+    def test_a_pin_is_issued_on_request_and_reused(self):
+        device = self._device()
+        get_pin = mock.AsyncMock(return_value=("ABCD", "42"))
+        with mock.patch.object(ps.pin_login, "get_pin", get_pin):
+            response = self._press(device, action="pin")
+            self._press(device, action="pin")
+            row = self._page(device)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(get_pin.await_count, 1)
+        self.assertEqual((row["pin"], row["pin_id"]), ("ABCD", "42"))
+
+    def test_a_rate_limited_pin_request_says_so(self):
+        device = self._device()
+        limited = ps.pin_login.PinError("plex.tv 429", 429)
+        with mock.patch.object(ps.pin_login, "get_pin", mock.AsyncMock(side_effect=limited)):
+            self._press(device, action="pin")
+            row = self._page(device)
+        self.assertIn("limiting", row["error"])
+        self.assertIsNone(self._page(device)["error"])
+
+    def test_a_used_pin_is_dropped_once_linked(self):
+        device = self._device()
+        with mock.patch.object(ps.pin_login, "get_pin", mock.AsyncMock(return_value=("ABCD", "42"))), \
+                mock.patch.object(ps.pin_login, "check_pin", mock.AsyncMock(return_value="louise-tok")), \
+                mock.patch.object(ps.pin_login, "get_user_title", mock.AsyncMock(return_value="Louise")):
+            self._press(device, action="pin")
+            self._press(device, action="check", pin_id="42")
+            row = self._page(device)
+        self.assertEqual((row.get("pin"), row["users"]), (None, ["Louise"]))
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@
 <body>
 <h1 style="text-align: center">Go to <a href="https://plex.tv/link" target="_blank">plex.tv/link</a> to link the devices</h1>
 <p style="text-align: center">Each Plex Home profile needs its own link: switch to that profile on plex.tv,
-    enter a device's PIN at plex.tv/link, then press Check Linked.</p>
+    press Get PIN for a device, enter the PIN at plex.tv/link, then press Check Linked.</p>
 <div>
 
 <table style="width: 50%; margin-left: auto; margin-right: auto; text-align: center">
@@ -29,22 +29,18 @@
                     {% if d.users %}{{ d.users | join(", ") }}{% else %}----{% endif %}
                 </td>
                 <td style="border-bottom: 1px solid black">
-                    {% if d.error %}
-                        <span title="{{ d.error }}">unavailable</span>
-                    {% else %}
-                        {{ d.pin }}
-                    {% endif %}
+                    {% if d.pin %}{{ d.pin }}{% elif d.error %}<span>{{ d.error }}</span>{% else %}----{% endif %}
                 </td>
                 <td style="border-bottom: 1px solid black">
-                    {% if d.error %}
-                        Reload to retry
+                    {% if d.pin %}
+                        <button type="submit" name="action" value="check">Check Linked</button>
                     {% else %}
-                        <button type="submit">Check Linked</button>
+                        <button type="submit" name="action" value="pin">Get PIN</button>
                     {% endif %}
                 </td>
             </tr>
             <input type="hidden" id="uuid" name="uuid" value="{{ d.uuid }}">
-            {% if not d.error %}
+            {% if d.pin %}
             <input type="hidden" id="pin_id" name="pin_id" value="{{ d.pin_id }}">
             {% endif %}
         </form>
