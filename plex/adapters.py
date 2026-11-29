@@ -768,15 +768,26 @@ class PlexDlnaAdapter(object):
             await asyncio.sleep(60)
 
     async def update_plex_tv_connection(self):
+        """Register this renderer's address with plex.tv for every linked user.
+
+        Each Plex Home profile only lists players registered under its own
+        token, so one registration per link.
+        """
         if not settings.host_ip:
             return
-        if not self.plex_bind_token:
-            self.plex_bind_token = settings.get_token_for_uuid(self.dlna.uuid)
-            if not self.plex_bind_token:
-                return
-        await g.http.put(f"https://plex.tv/devices/{self.dlna.uuid}?X-Plex-Token={self.plex_bind_token}",
-                         data={"Connection[][uri]": f"http://{settings.host_ip}:{settings.http_port}"},
-                         headers=pms_header(self.dlna))
+        links = settings.get_links_for_uuid(self.dlna.uuid)
+        self.plex_bind_token = links[0]["token"] if links else None
+
+        async def register(token):
+            try:
+                await g.http.put(f"https://plex.tv/devices/{self.dlna.uuid}?X-Plex-Token={token}",
+                                 data={"Connection[][uri]": f"http://{settings.host_ip}:{settings.http_port}"},
+                                 headers=pms_header(self.dlna))
+            except Exception as e:
+                # One user's failure must not stop the others being registered.
+                print(f"plex.tv registration failed for {self.dlna.name}: {e!r}")
+
+        await asyncio.gather(*[register(link["token"]) for link in links])
 
     def update_state(self, info):
         if info.propertyset:

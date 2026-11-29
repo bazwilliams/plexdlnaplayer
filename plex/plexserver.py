@@ -167,31 +167,29 @@ async def on_shutdown():
 @s.get("/")
 async def link_page(request: Request):
     guess_host_ip(request)
-    ds = []
-    for d in devices:
-        adapter = adapter_by_device(d)
-        if adapter.plex_bind_token is not None:
-            ds.append(dict(
-                name=d.name,
-                uuid=d.uuid,
-                binded=True
-            ))
-        else:
-            try:
-                pin, pin_id = await pin_login.get_pin(d)
-            except Exception as e:
-                # One renderer plex.tv will not issue a PIN for should not take
-                # the whole page down with it.
-                print(f"could not get a plex.tv pin: {e!r}")
-                ds.append(dict(name=d.name, uuid=d.uuid, error=str(e), binded=False))
-                continue
-            ds.append(dict(
-                name=d.name,
-                uuid=d.uuid,
-                pin=pin,
-                pin_id=pin_id,
-                binded=False
-            ))
+
+    async def row(d):
+        links = settings.get_links_for_uuid(d.uuid)
+        for link in links:
+            # Links made before users were recorded: look the user up once.
+            if link["user"] is None:
+                link["user"] = await pin_login.get_user_title(link["token"], d)
+                if link["user"]:
+                    settings.name_link_for_uuid(d.uuid, link["token"], link["user"])
+        # A linked renderer still gets a PIN, so it can be linked to another
+        # Plex Home profile as well.
+        entry = dict(name=d.name, uuid=d.uuid, binded=bool(links),
+                     users=[link["user"] or "an earlier link" for link in links])
+        try:
+            entry["pin"], entry["pin_id"] = await pin_login.get_pin(d)
+        except Exception as e:
+            # One renderer plex.tv will not issue a PIN for should not take
+            # the whole page down with it.
+            print(f"could not get a plex.tv pin: {e!r}")
+            entry["error"] = str(e)
+        return entry
+
+    ds = await asyncio.gather(*[row(d) for d in list(devices)])
     return templates.TemplateResponse("bind.html", {'devices': ds, 'request': request})
 
 
@@ -211,7 +209,9 @@ async def link_device(request: Request,
             print(f"could not check plex.tv pin: {e}")
             token = None
         if token:
-            settings.set_token_for_uuid(uuid, token)
+            user = await pin_login.get_user_title(token, device)
+            settings.add_link_for_uuid(uuid, token, user)
+            print(f"linked {device.name} to plex.tv user {user or 'unknown'}")
             await adapter.update_plex_tv_connection()
     if name and name != device.name:
         device.name = name

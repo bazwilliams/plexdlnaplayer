@@ -114,13 +114,52 @@ class Settings(BaseSettings):
         return urls
 
     def get_token_for_uuid(self, uuid):
-        d = self.load_data()
-        return d.get(uuid, {}).get("token", None)
+        links = self.get_links_for_uuid(uuid)
+        return links[0]["token"] if links else None
 
     def set_token_for_uuid(self, uuid, token):
         d = self.load_data()
         info = d.get(uuid, {})
         info["token"] = token
+        d[uuid] = info
+        self.save_data(d)
+
+    def get_links_for_uuid(self, uuid):
+        """Every Plex user a renderer is linked to, as {"token", "user"} dicts.
+
+        Plex Home profiles each have their own token and their own device list
+        on plex.tv, so a renderer linked only to one profile is invisible to the
+        others. The single "token" from before multiple links counts as one.
+        """
+        info = self.load_data().get(uuid, {})
+        links = [dict(link) for link in info.get("links", []) if link.get("token")]
+        legacy = info.get("token")
+        if legacy and all(link["token"] != legacy for link in links):
+            links.insert(0, {"token": legacy, "user": None})
+        return links
+
+    def add_link_for_uuid(self, uuid, token, user=None):
+        """Link a renderer to another Plex user, replacing that user's old link."""
+        links = [link for link in self.get_links_for_uuid(uuid)
+                 if link["token"] != token and not (user and link["user"] == user)]
+        links.append({"token": token, "user": user})
+        self._save_links(uuid, links)
+
+    def name_link_for_uuid(self, uuid, token, user):
+        """Record which user an existing link belongs to."""
+        links = self.get_links_for_uuid(uuid)
+        for link in links:
+            if link["token"] == token:
+                link["user"] = user
+        self._save_links(uuid, links)
+
+    def _save_links(self, uuid, links):
+        d = self.load_data()
+        info = d.get(uuid, {})
+        info["links"] = links
+        # Folded into links by get_links_for_uuid, so drop it rather than
+        # have a replaced token come back from it.
+        info.pop("token", None)
         d[uuid] = info
         self.save_data(d)
 

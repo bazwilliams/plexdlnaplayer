@@ -5,6 +5,7 @@ from utils import pms_header, xml2dict, g
 
 PINS = 'https://plex.tv/api/v2/pins'
 CHECKPINS = 'https://plex.tv/api/v2/pins/{pin_id}'
+USER = 'https://plex.tv/api/v2/user'
 
 
 class PinError(Exception):
@@ -28,6 +29,19 @@ async def get_pin(device: DlnaDevice):
         await _raise_for_status(p, device)
         d = xml2dict(await p.text())
         return d.pin['@code'], d.pin['@id']
+
+
+async def get_user_title(token, device: DlnaDevice):
+    """The Plex user (Home profile) a token belongs to, or None if unknown."""
+    try:
+        async with g.http.get(USER, headers={**pms_header(device), 'X-Plex-Token': token}) as p:
+            if not p.ok:
+                return None
+            d = xml2dict(await p.text())
+            return d.user['@title'] or d.user['@username'] or None
+    except Exception as e:
+        print(f"could not look up the plex.tv user for {device.name}: {e!r}")
+        return None
 
 
 async def check_pin(pin_id, device: DlnaDevice):

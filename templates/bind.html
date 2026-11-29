@@ -6,11 +6,14 @@
 </head>
 <body>
 <h1 style="text-align: center">Go to <a href="https://plex.tv/link" target="_blank">plex.tv/link</a> to link the devices</h1>
+<p style="text-align: center">Each Plex Home profile needs its own link: switch to that profile on plex.tv,
+    enter a device's PIN at plex.tv/link, then press Check Linked.</p>
 <div>
 
 <table style="width: 50%; margin-left: auto; margin-right: auto; text-align: center">
 <tbody>
     <tr><th style="border-bottom: 1px solid black">Name</th>
+        <th style="border-bottom: 1px solid black">Linked to</th>
         <th style="border-bottom: 1px solid black">PIN</th>
         <th style="border-bottom: 1px solid black">Action</th></tr>
     {% for d in devices %}
@@ -23,18 +26,17 @@
                            type="text" id="name" name="name" value="{{ d.name }}">
                 </td>
                 <td style="border-bottom: 1px solid black">
-                    {% if d.binded %}
-                        ----
-                    {% elif d.error %}
+                    {% if d.users %}{{ d.users | join(", ") }}{% else %}----{% endif %}
+                </td>
+                <td style="border-bottom: 1px solid black">
+                    {% if d.error %}
                         <span title="{{ d.error }}">unavailable</span>
                     {% else %}
                         {{ d.pin }}
                     {% endif %}
                 </td>
                 <td style="border-bottom: 1px solid black">
-                    {% if d.binded %}
-                        Already Linked
-                    {% elif d.error %}
+                    {% if d.error %}
                         Reload to retry
                     {% else %}
                         <button type="submit">Check Linked</button>
@@ -42,7 +44,7 @@
                 </td>
             </tr>
             <input type="hidden" id="uuid" name="uuid" value="{{ d.uuid }}">
-            {% if not d.binded and not d.error %}
+            {% if not d.error %}
             <input type="hidden" id="pin_id" name="pin_id" value="{{ d.pin_id }}">
             {% endif %}
         </form>
